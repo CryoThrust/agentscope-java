@@ -21,8 +21,6 @@ jobs:
             sha: 2d208c57f3ccc2826095d5a2c29584c475aa3d52
           - name: image-uri-head
             sha: dbd543b2c06196a9f9b56caeace8f5533e2f161e
-    env:
-      JDK_JAVA_OPTIONS: -Djava.io.tmpdir=${{ runner.temp }}/diagnostic-java
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +28,9 @@ jobs:
           ref: ${{ matrix.revision.sha }}
           persist-credentials: false
       - name: Prepare temporary directory
-        run: mkdir -p "$RUNNER_TEMP/diagnostic-java"
+        run: |
+          mkdir -p "$RUNNER_TEMP/diagnostic-java"
+          printf 'JDK_JAVA_OPTIONS=-Djava.io.tmpdir=%s/diagnostic-java\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
