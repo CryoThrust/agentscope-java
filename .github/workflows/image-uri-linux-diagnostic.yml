@@ -27,10 +27,6 @@ jobs:
           repository: agentscope-ai/agentscope-java
           ref: ${{ matrix.revision.sha }}
           persist-credentials: false
-      - name: Prepare temporary directory
-        run: |
-          mkdir -p "$RUNNER_TEMP/diagnostic-java"
-          printf 'JDK_JAVA_OPTIONS=-Djava.io.tmpdir=%s/diagnostic-java\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -68,7 +64,10 @@ jobs:
             mkdir -p "$(dirname "$report_target")"
             cp -R "$report" "$report_target"
           done < <(find . -type d -name surefire-reports -not -path './diagnostic-reports/*' -print0)
-          cp -R "$RUNNER_TEMP/diagnostic-java" diagnostic-reports/full/process-fixtures
+          mkdir -p diagnostic-reports/full/process-fixtures
+          while IFS= read -r -d '' fixture; do
+            cp -R "$fixture" diagnostic-reports/full/process-fixtures/
+          done < <(find /tmp -maxdepth 1 -type d -name 'junit-*' -print0)
       - name: Repeat unchanged failing method
         id: focused
         if: always()
@@ -92,8 +91,10 @@ jobs:
       - name: Preserve child process logs
         if: always()
         run: |
-          mkdir -p diagnostic-reports
-          cp -R "$RUNNER_TEMP/diagnostic-java" diagnostic-reports/process-fixtures
+          mkdir -p diagnostic-reports/process-fixtures
+          while IFS= read -r -d '' fixture; do
+            cp -R "$fixture" diagnostic-reports/process-fixtures/
+          done < <(find /tmp -maxdepth 1 -type d -name 'junit-*' -print0)
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
