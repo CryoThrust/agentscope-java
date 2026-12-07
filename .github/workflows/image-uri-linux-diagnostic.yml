@@ -1,0 +1,112 @@
+name: Image URI Linux diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostics/image-uri-linux-20261207
+
+permissions:
+  contents: read
+
+jobs:
+  unchanged-source:
+    name: Linux comparison (${{ matrix.revision.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - name: base
+            sha: 2d208c57f3ccc2826095d5a2c29584c475aa3d52
+          - name: image-uri-head
+            sha: dbd543b2c06196a9f9b56caeace8f5533e2f161e
+    env:
+      JDK_JAVA_OPTIONS: -Djava.io.tmpdir=${{ runner.temp }}/diagnostic-java
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: agentscope-ai/agentscope-java
+          ref: ${{ matrix.revision.sha }}
+          persist-credentials: false
+      - name: Prepare temporary directory
+        run: mkdir -p "$RUNNER_TEMP/diagnostic-java"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: image-uri-linux-${{ matrix.revision.name }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-Linux-
+      - name: Record exact revision and environment
+        env:
+          EXPECTED_SHA: ${{ matrix.revision.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD
+          uname -a
+          free -m
+          java -version
+          mvn -version
+          nproc
+      - name: Original full Linux PR build
+        id: full
+        continue-on-error: true
+        run: |
+          mvn -B -T1C -Dmaven.javadoc.skip=true -Dmaven.source.skip=true \
+            -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS clean verify
+      - name: Preserve full build evidence
+        if: always()
+        run: |
+          mkdir -p diagnostic-reports/full
+          while IFS= read -r -d '' report; do
+            report_target="diagnostic-reports/full/${report#./}"
+            mkdir -p "$(dirname "$report_target")"
+            cp -R "$report" "$report_target"
+          done < <(find . -type d -name surefire-reports -not -path './diagnostic-reports/*' -print0)
+          cp -R "$RUNNER_TEMP/diagnostic-java" diagnostic-reports/full/process-fixtures
+      - name: Repeat unchanged failing method
+        id: focused
+        if: always()
+        continue-on-error: true
+        run: |
+          diagnostic_failed=0
+          for attempt in 1 2 3; do
+            if ! mvn -B -T1C -pl :agentscope-extensions-durable-http -am \
+              '-Dtest=RemoteSubagentAdapterTest#separateParentProcessesRecoverRemoteWorkAndReportWithoutAnotherUserTurn' \
+              -Dsurefire.failIfNoSpecifiedTests=false \
+              -Djunit.jupiter.tempdir.cleanup.mode.default=NEVER \
+              -Dmaven.javadoc.skip=true -Dmaven.source.skip=true test; then
+              diagnostic_failed=1
+            fi
+            report_target="diagnostic-reports/attempt-$attempt"
+            mkdir -p "$report_target"
+            cp -R agentscope-extensions/agentscope-extensions-durable-http/target/surefire-reports \
+              "$report_target/" || diagnostic_failed=1
+          done
+          exit "$diagnostic_failed"
+      - name: Preserve child process logs
+        if: always()
+        run: |
+          mkdir -p diagnostic-reports
+          cp -R "$RUNNER_TEMP/diagnostic-java" diagnostic-reports/process-fixtures
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-uri-linux-${{ matrix.revision.name }}
+          path: diagnostic-reports
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve all failed outcomes
+        if: always()
+        env:
+          FULL_OUTCOME: ${{ steps.full.outcome }}
+          FOCUSED_OUTCOME: ${{ steps.focused.outcome }}
+        run: |
+          test "$FULL_OUTCOME" = success
+          test "$FOCUSED_OUTCOME" = success
